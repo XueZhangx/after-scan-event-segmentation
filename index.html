@@ -51,10 +51,13 @@
       </ul>
     </div>
 
-    <div class="input-group">
-        <label for="participantName" style="color: #4CAF50;">성함 (Name):</label>
-        <input type="text" id="participantName" placeholder="성함을 입력해주세요 (Enter your name)">
+    <div class="input-group" id="idGroup">
+        <!-- 2026-12-02: participant NUMBER only (no names). With a personal link (?sub=023) this box is hidden. -->
+        <label for="participantName" style="color: #4CAF50;">참가자 번호 (Participant number):</label>
+        <input type="text" id="participantName" inputmode="numeric" pattern="[0-9]*" maxlength="3"
+               placeholder="받으신 참가자 번호를 숫자로 입력해주세요 (e.g. 23) — 이름은 입력하지 마세요">
     </div>
+    <div id="idFromLink" style="display:none; color:#4CAF50; font-size:18px; margin:20px 0;"></div>
     <button id="agreeBtn" style="padding: 12px 25px; font-size: 18px; background:#4CAF50; color:white; border:none;border-radius:5px;cursor:pointer;">동의 및 시작 (Confirm & Start)</button>
   </div>
 </div>
@@ -97,12 +100,24 @@ const TOTAL_VIDEOS = SELECTED_VIDEOS.length;
 const VIDEOS_PER_SESSION = 8;
 const TOTAL_SESSIONS = 2;
 
-const STORAGE_KEY_PROGRESS = 'seeg_kor_v8_progress';
-const STORAGE_KEY_NAME = 'seeg_kor_v8_name';
-const STORAGE_KEY_ALL_DATA = 'seeg_kor_v8_alldata';
-const STORAGE_KEY_SESSION = 'seeg_kor_v8_session';
-const STORAGE_KEY_VIDEO_ORDER = 'seeg_kor_v8_order';
-const STORAGE_KEY_SESSION_START = 'seeg_kor_v8_session_start';
+// ====== Participant ID (2026-12-02) ======
+// The ID comes from the personal link (?sub=023) or from a typed participant NUMBER. It is always "sub-0XX":
+// no names reach the server, and file names never contain brackets, spaces or Hangul.
+function normaliseSub(raw) {
+    const m = String(raw || '').trim().match(/^(?:sub[-_ ]?)?0*(\d{1,3})$/i);
+    return m && Number(m[1]) > 0 ? 'sub-' + m[1].padStart(3, '0') : null;
+}
+const LINK_SUB = normaliseSub(new URLSearchParams(location.search).get('sub') || new URLSearchParams(location.search).get('id'));
+localStorage.removeItem('seeg_kor_v8_name');   // remove names stored by the old version of this page
+
+// progress is stored per participant, so two people on one computer never resume each other's session
+const SKEY = (LINK_SUB || 'nolink').replace(/[^a-z0-9-]/gi, '');
+const STORAGE_KEY_PROGRESS = 'seeg_kor_v9_progress';
+const STORAGE_KEY_NAME = 'seeg_kor_v9_sub';
+const STORAGE_KEY_ALL_DATA = 'seeg_kor_v9_alldata_' + SKEY;
+const STORAGE_KEY_SESSION = 'seeg_kor_v9_session_' + SKEY;
+const STORAGE_KEY_VIDEO_ORDER = 'seeg_kor_v9_order_' + SKEY;
+const STORAGE_KEY_SESSION_START = 'seeg_kor_v9_session_start_' + SKEY;
 
 let currentSession = 1;
 let videoOrder = [];
@@ -115,9 +130,17 @@ let isWaitingForNextSession = false;
 let currentSessionEvents = [];
 
 window.addEventListener('DOMContentLoaded', () => {
-    const savedName = localStorage.getItem(STORAGE_KEY_NAME);
-    if(savedName) document.getElementById('participantName').value = savedName;
-    const savedProgress = localStorage.getItem(STORAGE_KEY_PROGRESS);
+    if (LINK_SUB) {
+        document.getElementById('idGroup').style.display = 'none';
+        const box = document.getElementById('idFromLink');
+        box.textContent = '참가자 번호 (Participant): ' + LINK_SUB;
+        box.style.display = 'block';
+    } else {
+        const savedSub = localStorage.getItem(STORAGE_KEY_NAME);
+        if (savedSub) document.getElementById('participantName').value = savedSub.replace(/^sub-0*/, '');
+    }
+    const savedProgressRaw = localStorage.getItem(STORAGE_KEY_PROGRESS);
+    const savedProgress = savedProgressRaw && JSON.parse(savedProgressRaw).sub === getParticipantID() ? savedProgressRaw : null;
     if (savedProgress) {
         setTimeout(() => {
             if (confirm('이전에 진행하던 실험이 있습니다. 계속하시겠습니까?')) {
@@ -128,9 +151,9 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 function getParticipantID() {
-    let name = document.getElementById('participantName').value.trim();
-    if(!name) name = localStorage.getItem(STORAGE_KEY_NAME) || "Unknown_User";
-    return name;
+    if (LINK_SUB) return LINK_SUB;
+    return normaliseSub(document.getElementById('participantName').value)
+        || normaliseSub(localStorage.getItem(STORAGE_KEY_NAME)) || 'sub-unknown';
 }
 
 function shuffleArray(array) {
@@ -164,7 +187,8 @@ function showStarterMenu() {
     const starter = document.getElementById('starter');
     const startSelect = document.getElementById('startSelect');
     initializeRandomization();
-    const savedProgress = localStorage.getItem(STORAGE_KEY_PROGRESS);
+    const spRaw = localStorage.getItem(STORAGE_KEY_PROGRESS);
+    const savedProgress = spRaw && JSON.parse(spRaw).sub === getParticipantID() ? spRaw : null;
     startSelect.innerHTML = '';
     
     const opt0 = document.createElement('option');
@@ -197,9 +221,9 @@ function showStarterMenu() {
 }
 
 document.getElementById('agreeBtn').addEventListener('click', function() {
-    const name = document.getElementById('participantName').value.trim();
-    if(!name) { alert("이름을 입력해주세요."); return; }
-    localStorage.setItem(STORAGE_KEY_NAME, name);
+    const sub = LINK_SUB || normaliseSub(document.getElementById('participantName').value);
+    if (!sub) { alert("참가자 번호를 숫자로 입력해주세요 (예: 23). 이름은 입력하지 마세요.\nPlease enter your participant NUMBER (e.g. 23), not your name."); return; }
+    localStorage.setItem(STORAGE_KEY_NAME, sub);
     document.getElementById('consent').style.display = 'none';
     showStarterMenu();
 });
@@ -259,7 +283,7 @@ function initializeExperiment() {
             completeCurrentSession(); return;
         }
 
-        localStorage.setItem(STORAGE_KEY_PROGRESS, JSON.stringify({ session: currentSession, videoIndex: currentVideoIndexInSession, timestamp: Date.now() }));
+        localStorage.setItem(STORAGE_KEY_PROGRESS, JSON.stringify({ sub: getParticipantID(), session: currentSession, videoIndex: currentVideoIndexInSession, timestamp: Date.now() }));
 
         const videoNum = sessionVideos[currentSession][currentVideoIndexInSession];
         v.src = `v${videoNum}.mp4`;
@@ -449,12 +473,17 @@ function appendToDisk(events) {
 // 将前端数据直接封装成 JSON 丢给我们的新后端接口
 async function sendToNetlifyFunction(payload) {
     try {
-        const response = await fetch('/api/save-data', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        return response.ok;
+        // 2026-12-02: up to 3 tries; the server now reads each save back and answers 500 if it is not stored
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            const response = await fetch('/api/save-data', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (response.ok) return true;
+            await new Promise(r => setTimeout(r, 1500 * attempt));
+        }
+        return false;
     } catch (e) {
         console.error("Function Upload Error:", e);
         return false;

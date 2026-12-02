@@ -1,24 +1,29 @@
 import { getStore } from "@netlify/blobs";
 
+// 2026-12-02: the export now needs a password, because the old saves contain participants' names.
+// Set it once in Netlify (Site configuration → Environment variables, or `netlify env:set EXPORT_KEY <password>`),
+// then download with  https://<site>/api/export-data?key=<password>
 export default async (req) => {
+  const secret = process.env.EXPORT_KEY;
+  const given = new URL(req.url).searchParams.get("key") || req.headers.get("x-export-key");
+  if (!secret || given !== secret) return new Response("Forbidden", { status: 403 });
+
   try {
     const store = getStore("experiment-data");
     const { blobs } = await store.list();
-    
+
     let allData = [];
-    // 遍历抓取所有被试的数据
     for (const blob of blobs) {
-      // 🚨 修复这里：正确的 Netlify 官方读取 JSON 的写法 🚨
       const data = await store.get(blob.key, { type: "json" });
       allData.push({ filename: blob.key, data });
     }
 
-    // 将所有数据合并成一个大 JSON 文件供你下载
-    return new Response(JSON.stringify(allData, null, 2), { 
+    return new Response(JSON.stringify(allData, null, 2), {
       status: 200,
       headers: {
         "Content-Type": "application/json",
-        "Content-Disposition": "attachment; filename=ALL_EXPERIMENT_DATA.json"
+        "Content-Disposition": "attachment; filename=ALL_EXPERIMENT_DATA.json",
+        "Cache-Control": "no-store"
       }
     });
   } catch (error) {
